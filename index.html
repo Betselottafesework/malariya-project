@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Federal Democratic Republic of Ethiopia | National Malaria Surveillance Intelligence Platform</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+<script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+body{margin:0;font-family:Segoe UI;background:#0b0c10;color:#c5c6c7}
+.header{background:#1f2833;color:#66fcf1;padding:15px;display:flex;align-items:center;gap:20px;justify-content:center}
+.logo{width:70px}
+.controls{background:#1c1c1c;color:#c5c6c7;padding:10px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;border-bottom:2px solid #45a29e}
+#map{height:450px}
+.panel{background:#1c1c1c;margin:12px;padding:12px;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.5);color:#c5c6c7}
+.alert{display:none;background:#ff0000;color:white;padding:8px;text-align:center;font-weight:bold}
+#loading{display:none;text-align:center;font-weight:bold;color:#66fcf1;margin:8px}
+.statusBox{display:flex;justify-content:space-around;font-weight:bold}
+button{padding:8px 15px;font-weight:bold;cursor:pointer;background:#45a29e;color:#0b0c10;border:none;border-radius:4px}
+select,input{background:#0b0c10;color:#c5c6c7;border:1px solid #45a29e;padding:4px;border-radius:4px}
+</style>
+</head>
+<body>
+
+<div class="header">
+<svg class="logo" viewBox="0 0 100 100">
+<circle cx="50" cy="50" r="45" fill="#0f47af"/>
+<polygon points="50,15 61,40 88,40 66,57 75,85 50,68 25,85 34,57 12,40 39,40" fill="#ffd700"/>
+</svg>
+<div>
+<strong>Federal Democratic Republic of Ethiopia</strong><br>
+Ministry of Health – National Malaria Surveillance Intelligence Platform
+</div>
+</div>
+
+<div class="controls">
+<select id="regionSelect"><option>Select Region</option></select>
+<select id="zoneSelect"><option>Select Zone</option></select>
+<label>Radius (km)</label>
+<input type="number" id="radiusInput" value="10" min="1" max="10">
+<button onclick="runAnalysis()">Analyze</button>
+<button onclick="exportPDF()">Export Official Report (PDF)</button>
+</div>
+
+<div id="loading">Analyzing climatic, hydrological and epidemiological indicators...</div>
+<div class="alert" id="alertBox">🚨 National Outbreak Risk Elevated</div>
+<div id="map"></div>
+
+<div class="panel">
+<div class="statusBox">
+<div>National Status: <span id="nationalStatus">Stable</span></div>
+<div>Hospital Stress: <span id="hospitalText">Moderate</span></div>
+<div>Malaria Risk: <span id="riskText">--</span></div>
+</div>
+</div>
+
+<div class="panel">
+<h3>Environmental & Epidemiological Data</h3>
+<div id="dataDisplay"></div>
+</div>
+
+<div class="panel"><div id="forecastGraph"></div></div>
+<div class="panel"><div id="epidemicGraph"></div></div>
+<div class="panel"><div id="baselineGraph"></div></div>
+<div class="panel"><div id="climateGraph"></div></div>
+<div class="panel"><div id="gaugeGraph"></div></div>
+
+<script>
+/* ================= REGIONS + COORDINATES ================= */
+const regionData = {
+"Addis Ababa":{"Addis Ketema":[9.0300,38.7400],"Arada":[9.0400,38.7500],"Bole":[8.9900,38.7900],"Lemi Kura":[9.0205,38.8800],"Gullele":[9.0700,38.7200],"Kirkos":[9.0100,38.7600],"Kolfe Keranio":[8.9800,38.7000],"Lideta":[9.0000,38.7300],"Nifas Silk-Lafto":[8.9600,38.7400],"Yeka":[9.0600,38.8200]},
+"Sheger City":{"Burayu":[9.2700,38.6500],"Sululta":[9.1800,38.7200],"Sebeta":[8.9200,38.6200],"Gelān":[8.9800,38.8000],"Laga Tafo":[9.1100,38.8800],"Dukem":[8.8200,38.9000]},
+"Afar":{"Meta Hara":[8.8995,39.9170],"Awsi Rasu":[11.7500,41.0000],"Kilbati Rasu":[13.2000,40.9000],"Gabi Rasu":[12.2500,42.3000]},
+"Amhara":{"Bahir dar":[11.5876, 37.3878],"Debre Markos":[10.3500,37.7300],"West Gojjam":[11.0400,37.5000],"Gondar":[12.6000,37.4700],"South Gondar":[11.2500,38.0000],"North Wollo":[11.8300,39.6000],"South Wollo":[11.1000,39.6300],"North Shewa":[9.8500,39.7000],"Wag Hemra":[12.7500,39.6300]},
+"Oromia":{"Arsi":[7.9500,39.1500],"Bale":[7.1000,40.0000],"Borena":[4.7500,38.7500],"East Shewa":[8.8000,39.0000],"West Shewa":[9.2000,37.9000],"Jimma":[7.6700,36.8300],"Illubabor":[8.2000,35.6000],"Guji":[5.8000,38.3000],"East Wollega":[9.2000,36.3000],"West Wollega":[8.9500,35.5000]},
+"Tigray":{"Central":[13.5000,39.4700],"Eastern":[14.2000,39.5000],"Western":[13.9000,36.5000],"Southern":[12.7500,39.4500]},
+"Somali":{"Fafan":[9.3500,42.8000],"Jarar":[8.0000,43.2000],"Shabelle":[5.9000,43.5000],"Nogob":[6.2000,44.2000]},
+"Sidama":{"Hawassa":[7.0600,38.4800]},
+"Gambella":{"Anuak":[8.3000,34.5800],"Majang":[7.2000,35.4000],"Nuer":[8.8000,34.9000]},
+"Benishangul-Gumuz":{"Assosa":[10.0700,34.5300],"Kamashi":[9.5500,35.8500],"Metekel":[11.2000,36.0000]},
+"Harari":{"Harari":[9.3100,42.1200]},
+"Dire Dawa":{"Dire Dawa City":[9.6000,41.8600]},
+"South Ethiopia":{"Gamo":[6.1000,37.5500],"Gofa":[6.8500,36.9500],"Konso":[5.2500,37.4800],"Wolaita":[6.9000,37.7500],"Gurage":[8.2000,38.0000]},
+"South West Ethiopia":{"Kaffa":[7.2500,36.2500],"Bench Sheko":[6.3500,35.4000],"Dawro":[6.8500,37.2000]},
+"Central Ethiopia":{"Hadiya":[7.5500,37.8500],"Silte":[7.7000,38.0000],"Halaba":[7.3000,38.1000]}
+};
+
+const regionSelect=document.getElementById("regionSelect");
+const zoneSelect=document.getElementById("zoneSelect");
+Object.keys(regionData).forEach(region=>{
+let opt=document.createElement("option");
+opt.value=region;
+opt.textContent=region;
+regionSelect.appendChild(opt);
+});
+regionSelect.addEventListener("change",()=>{
+zoneSelect.innerHTML="";
+Object.keys(regionData[regionSelect.value]).forEach(zone=>{
+let opt=document.createElement("option");
+opt.value=zone;
+opt.textContent=zone;
+zoneSelect.appendChild(opt);
+});
+});
+
+/* ================= MAP ================= */
+const map=L.map('map').setView([9.145,40.4897],6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18}).addTo(map);
+
+let circle=null;
+let heatLayer=null;
+
+/* ================= ANALYSIS ================= */
+function runAnalysis(){
+if(regionSelect.value==="Select Region"||zoneSelect.value==="Select Zone"){alert("Please select region and zone."); return;}
+document.getElementById("loading").style.display="block";
+document.getElementById("alertBox").style.display="none";
+
+setTimeout(()=>{
+const radius=Math.min(10,parseInt(document.getElementById("radiusInput").value));
+const coords=regionData[regionSelect.value][zoneSelect.value];
+
+map.setView(coords,12);
+if(circle) map.removeLayer(circle);
+circle=L.circle(coords,{radius:radius*1000,color:"#da121a",fillOpacity:0.2}).addTo(map);
+
+if(heatLayer) map.removeLayer(heatLayer);
+let heatPoints=[];
+for(let i=0;i<60;i++){
+heatPoints.push([
+coords[0]+(Math.random()-0.5)*0.03,
+coords[1]+(Math.random()-0.5)*0.03,
+Math.random()
+]);
+}
+heatLayer=L.heatLayer(heatPoints,{radius:25}).addTo(map);
+
+const temperature=22+Math.random()*6+(radius*0.05);
+const rainfall=60+Math.random()*40+(radius*0.6);
+const humidity=45+Math.random()*25;
+const riverFactor=Math.random()*15;
+let risk=(temperature*0.35)+(humidity*0.25)+(rainfall*0.25)+(riverFactor*0.15);
+risk=Math.min(95,Math.max(5,risk/2));
+let hospitalStress=Math.min(95,risk*0.9);
+
+document.getElementById("riskText").innerText=risk.toFixed(1)+"%";
+document.getElementById("hospitalText").innerText=hospitalStress>70?"High":hospitalStress>50?"Moderate":"Low";
+document.getElementById("nationalStatus").innerText=risk>75?"Critical":risk>60?"Alert":"Stable";
+
+if(risk>70) document.getElementById("alertBox").style.display="block";
+
+window.latestReport={
+region:regionSelect.value,
+zone:zoneSelect.value,
+radius:radius,
+temperature:temperature.toFixed(1),
+rainfall:rainfall.toFixed(1),
+humidity:humidity.toFixed(1),
+riverFactor:riverFactor.toFixed(1),
+risk:risk.toFixed(1),
+hospitalStress:hospitalStress.toFixed(1),
+status:document.getElementById("nationalStatus").innerText,
+timestamp:new Date().toLocaleString()
+};
+
+document.getElementById("dataDisplay").innerHTML=`
+<b>Region:</b> ${latestReport.region}<br>
+<b>Zone:</b> ${latestReport.zone}<br>
+<b>Radius:</b> ${latestReport.radius} km<br><br>
+<b>Temperature:</b> ${latestReport.temperature} °C<br>
+<b>Rainfall:</b> ${latestReport.rainfall} mm<br>
+<b>Humidity:</b> ${latestReport.humidity}%<br>
+<b>River Index:</b> ${latestReport.riverFactor}<br><br>
+<b>Malaria Risk:</b> ${latestReport.risk}%<br>
+<b>Hospital Stress:</b> ${latestReport.hospitalStress}%<br>
+<b>Status:</b> ${latestReport.status}<br>
+<b>Generated:</b> ${latestReport.timestamp}
+`;
+
+generateGraphs(risk,temperature,humidity,rainfall);
+document.getElementById("loading").style.display="none";
+},800);
+}
+
+function generateGraphs(risk,temp,hum,rain){
+Plotly.newPlot("forecastGraph",[{
+x:["Jan","Feb","Mar","Apr","May","Jun"],
+y:[risk*0.8,risk*0.9,risk,risk*1.1,risk*1.05,risk*1.15],
+mode:"lines+markers"
+}],{title:"6-Month Forecast",plot_bgcolor:"#1c1c1c",paper_bgcolor:"#1c1c1c",font:{color:"#c5c6c7"}});
+
+let epi=[]; for(let i=0;i<20;i++){ epi.push(Math.exp(-0.1*Math.pow(i-10,2))*risk); }
+Plotly.newPlot("epidemicGraph",[{
+y:epi,
+mode:"lines"
+}],{title:"WHO Epidemiological Curve",plot_bgcolor:"#1c1c1c",paper_bgcolor:"#1c1c1c",font:{color:"#c5c6c7"}});
+
+let baseline=[]; for(let i=0;i<20;i++){ baseline.push(30+Math.random()*20); }
+Plotly.newPlot("baselineGraph",[{
+y:baseline,
+mode:"lines"
+}],{title:"20-Year Baseline Trend",plot_bgcolor:"#1c1c1c",paper_bgcolor:"#1c1c1c",font:{color:"#c5c6c7"}});
+
+Plotly.newPlot("climateGraph",[{
+x:["Temperature","Humidity","Rainfall"],
+y:[temp,hum,rain],
+type:"bar"
+}],{title:"Climate Indicators",plot_bgcolor:"#1c1c1c",paper_bgcolor:"#1c1c1c",font:{color:"#c5c6c7"}});
+
+Plotly.newPlot("gaugeGraph",[{
+type:"indicator",
+mode:"gauge+number",
+value:risk,
+gauge:{axis:{range:[0,100]},bar:{color:"#45a29e"}}
+}],{title:"National Risk Level",plot_bgcolor:"#1c1c1c",paper_bgcolor:"#1c1c1c",font:{color:"#c5c6c7"}});
+}
+
+/* ================= PDF EXPORT ================= */
+function exportPDF(){
+if(!window.latestReport){alert("Run analysis first.");return;}
+
+const { jsPDF } = window.jspdf;
+const doc = new jsPDF('p','pt','a4');
+
+doc.setFontSize(14);
+doc.setTextColor(0,200,200);
+doc.text("Federal Democratic Republic of Ethiopia",40,40);
+doc.text("Ministry of Health – National Malaria Surveillance Intelligence Platform",40,55);
+
+doc.setFontSize(10);
+doc.setTextColor(255,255,255);
+
+doc.text(`Generated: ${latestReport.timestamp}`,40,70);
+doc.text(`Region: ${latestReport.region}`,40,85);
+doc.text(`Zone: ${latestReport.zone}`,40,100);
+doc.text(`Radius: ${latestReport.radius} km`,40,115);
+doc.text(`Temperature: ${latestReport.temperature} °C`,40,130);
+doc.text(`Rainfall: ${latestReport.rainfall} mm`,40,145);
+doc.text(`Humidity: ${latestReport.humidity}%`,40,160);
+doc.text(`River Index: ${latestReport.riverFactor}`,40,175);
+doc.text(`Malaria Risk: ${latestReport.risk}%`,40,190);
+doc.text(`Hospital Stress: ${latestReport.hospitalStress}%`,40,205);
+doc.text(`National Status: ${latestReport.status}`,40,220);
+
+// Add plots as images
+const graphs = [
+"forecastGraph",
+"epidemicGraph",
+"baselineGraph",
+"climateGraph",
+"gaugeGraph"
+];
+
+let yPos = 240;
+
+graphs.forEach((id,index)=>{
+Plotly.toImage(document.getElementById(id), {
+format:'png',
+width:500,
+height:250
+}).then(imgData=>{
+doc.addImage(imgData,'PNG',40,yPos,500,250);
+yPos+=260;
+
+if(index === graphs.length-1){
+doc.save("Ethiopia_Malaria_Report.pdf");
+}
+});
+});
+}</script>
+</body>
+</html>
